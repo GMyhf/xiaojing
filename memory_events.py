@@ -50,7 +50,7 @@ TEMP_Q = ("今天", "昨天", "前天", "昨晚", "上次", "之前", "最近", 
 BASE_SAL = {
     "photo": 70, "rule": 85, "note": 55, "feed": 45, "bath": 45, "play": 40,
     "partner": 35, "pet": 30, "act": 25, "diary": 45, "day": 60, "voice": 8, "draw": 55,
-    "talk": 32,
+    "talk": 32, "fact": 52,
 }
 DAY_KINDS = ("play", "draw", "feed", "bath")
 
@@ -212,6 +212,9 @@ def build_day(day):
             elif op == "home_bath":
                 rec_kind = "bath"
                 who = who or "主人"
+            elif op == "home_fact":
+                rec_kind = "fact"
+                who = who or "主人"
             elif op == "home_note":
                 rec_kind = "note"
                 who = who or "主人"
@@ -243,6 +246,10 @@ def build_day(day):
             "src": "home" if channel == "home" else "chat",
             "ref": r.get("event_id") or "",
         }
+        if r.get("forced"):
+            rec["forced"] = True
+            if r.get("her_stance"):
+                rec["stance"] = str(r.get("her_stance"))
         _add(rows_by_id, rec, first_seen)
         hl = _clean(r.get("her_line"), MAX_TEXT) if channel == "home" else ""
         if hl and len(hl) >= 2 and rec_kind != "talk":
@@ -526,7 +533,11 @@ def _fmt(r):
         actor = who if who and who != "小鲸" else "主人"
         return "%s喂你吃了%s" % (actor, "小饼干" if "饼干" in text else "大白饭")
     if kind == "bath":
+        if r.get("forced"):
+            return text if text.startswith(("主人", "你")) else "主人把你抱进浴盆洗了澡"
         return "主人给你放了洗澡水"
+    if kind == "fact":
+        return text
     if kind == "note":
         return "主人在门口留了便签「%s」" % text
     if kind == "partner":
@@ -606,7 +617,7 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
     if any(k in u for k in ACT_Q) and any(k in u for k in ("在家", "家里", "缸", "刚才", "刚刚", "今天", "昨天", "前天", "做什么")):
         day, label = _pick_day(u, now)
         mine = [r for r in rows if r.get("day") == day
-                and r.get("kind") in ("play", "act", "talk", "pet", "feed", "bath", "draw", "note")
+                and r.get("kind") in ("play", "act", "talk", "pet", "feed", "bath", "draw", "note", "fact")
                 and r.get("who") in ("小鲸", "主人")]
         if mine:
             mine.sort(key=lambda r: -_f(r.get("at")))

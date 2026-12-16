@@ -67,7 +67,15 @@ def _apply(now):
             if not eid or eid in known:
                 continue
             if e.get("op") in EFFECTS:
-                v += EFFECTS[e.get("op")]
+                delta = EFFECTS[e.get("op")]
+                if e.get("op") == "home_bath" and (e.get("forced") or e.get("her_stance") == "refuse"):
+                    delta = -2   # 被主人强行抱去洗澡：不是开心事
+                v += delta
+            elif e.get("op") == "home_fact" and e.get("mood_delta") is not None:
+                try:
+                    v += max(-20.0, min(20.0, float(e.get("mood_delta"))))
+                except (TypeError, ValueError):
+                    pass
             known.add(eid)
     return min(100.0, max(0.0, v)), known
 

@@ -167,6 +167,12 @@
     border:1px solid #e6d7bc;border-radius:10px;padding:7px 10px;outline:none;
   }
   .act-note input:focus{box-shadow:0 0 0 2px rgba(201,166,120,.35)}
+  .fact-row{display:flex;width:100%;gap:8px}
+  .fact-row input{
+    flex:1;min-width:0;font:inherit;font-size:13px;color:#17384c;background:#f3f8fb;
+    border:1px solid #cfe0ea;border-radius:10px;padding:7px 10px;outline:none;
+  }
+  .fact-row input:focus{box-shadow:0 0 0 2px rgba(93,155,190,.3)}
   .play{display:none;flex-wrap:wrap;align-items:center;gap:8px;
     background:rgba(255,255,255,.9);border-radius:16px;padding:10px 14px;
     border:1px solid rgba(23,56,76,.1);box-shadow:0 6px 18px rgba(11,38,56,.1)}
@@ -407,6 +413,10 @@
     <div class="act-note" id="actNote">
       <input id="actNoteText" maxlength="200" placeholder="写点什么放在门口……">
       <button class="act-btn" type="button" id="actNoteSend">放好</button>
+    </div>
+    <div class="fact-row" id="actFact">
+      <input id="actFactText" maxlength="300" placeholder="写一条事实让她知道并记住（例：主人把你抱去洗澡了）">
+      <button class="act-btn" type="button" id="actFactSend">写为事实</button>
     </div>
   </div>
 
@@ -1121,6 +1131,42 @@
   };
   actNoteText.addEventListener("keydown", function(e){
     if (e.key === "Enter") { e.preventDefault(); $("actNoteSend").click(); }
+  });
+
+  // 主人直接写一条事实：进事实层（注入她 + 进记忆/四合一）
+  var factBusy = false;
+  function sendFact(){
+    var inp = $("actFactText"), t = (inp.value || "").trim();
+    if (!t) { actSay("事实得写点字呀。"); return; }
+    if (factBusy) return;
+    factBusy = true;
+    actSay("记下了……");
+    fetch("/api/home/fact", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({text: t})
+    }).then(function(r){
+      return r.json().catch(function(){ return {}; }).then(function(j){
+        return {ok: r.ok, code: r.status, j: j || {}};
+      });
+    }).then(function(x){
+      if (x.ok) {
+        inp.value = "";
+        actSay("记下了：她会知道，也会记住。");
+        setTimeout(pollState, 600);
+        setTimeout(pollState, 2000);
+      } else if (x.j.error === "empty fact") {
+        actSay("事实得写点字呀。");
+      } else {
+        actSay("没送到，再试一次。");
+      }
+    }).catch(function(){
+      actSay("连不上，稍后再试。");
+    }).then(function(){ factBusy = false; });
+  }
+  $("actFactSend").onclick = sendFact;
+  $("actFactText").addEventListener("keydown", function(e){
+    if (e.key === "Enter") { e.preventDefault(); sendFact(); }
   });
 
   var talk = $("talk"), diaryview = $("diaryview"), talkList = $("talkList"), talkStatus = $("talkStatus"),

@@ -78,12 +78,26 @@ def _compute(now):
         if not eid or eid in seen:
             continue
         op = e.get("op")
+        forced_bath = op == "home_bath" and (bool(e.get("forced")) or e.get("her_stance") == "refuse")
         for d in desires:
             did = str(d["id"])
+            if forced_bath:
+                continue  # 被强行抱去洗澡不算“主人陪我玩”
             if op in (d.get("satisfied_by") or []):
                 levels[did] = max(0.0, levels[did] - SATISFY_DROP)
             if op in (d.get("unmet_by") or []):
                 levels[did] = min(5.0, levels[did] + 1)
+            continue
+        # 主人亲手写的事实可显式带欲望增减（desire_id + desire_delta）
+        did_m = e.get("desire_id")
+        if did_m is not None and e.get("desire_delta") is not None and any(
+                str(d.get("id")) == str(did_m) for d in desires):
+            try:
+                dd = float(e.get("desire_delta") or 0)
+            except (TypeError, ValueError):
+                dd = 0.0
+            levels[str(did_m)] = max(0.0, min(5.0, levels.get(str(did_m), 2.0) + dd))
+            changed = True
         seen.add(eid)
         changed = True
     return desires, levels, seen, changed

@@ -283,7 +283,10 @@ def _episode_recall(u, now):
                 elif op == "home_feed":
                     ev.append((at, "主人喂你吃了小饼干"))
                 elif op == "home_bath":
-                    ev.append((at, "主人给你放了洗澡水"))
+                    if r.get("forced") or r.get("her_stance") == "refuse":
+                        ev.append((at, "主人把你抱进浴盆洗了澡"))
+                    else:
+                        ev.append((at, "主人给你放了洗澡水"))
                 elif op == "home_note" and v:
                     ev.append((at, "主人在门口给你留了张便签"))
         if ev:

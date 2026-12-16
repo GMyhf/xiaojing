@@ -486,13 +486,14 @@ class EmotionHomeTest(unittest.TestCase):
          self.EM.LEDGER_ROOT) = self.old
         self.tmp.cleanup()
 
-    def _home(self, op, at, verb="主人喂了小饼干", eid="ev-home-1"):
+    def _home(self, op, at, verb="主人喂了小饼干", eid="ev-home-1", **extra):
         p = os.path.join(self.EM.LEDGER_ROOT, "events-%s.jsonl"
                          % time.strftime("%Y-%m-%d", time.localtime(at)))
+        row = {"channel": "home", "op": op, "event_id": eid,
+               "verbatim": verb, "at": at}
+        row.update(extra)
         with open(p, "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps({"channel": "home", "op": op, "event_id": eid,
-                                "verbatim": verb, "at": at},
-                               ensure_ascii=False) + "\n")
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     def _state(self, **over):
         st = {"since": 0, "seen": [], "episodes": [], "promises": [],
@@ -512,6 +513,42 @@ class EmotionHomeTest(unittest.TestCase):
         with open(self.EM.STATE, encoding="utf-8") as f:
             second = json.load(f)
         self.assertEqual(first["episodes"], second["episodes"])
+
+    def test_forced_bath_brings_wronged_not_joy(self):
+        self._state()
+        self._home("home_bath", self.now - 60, verb="主人把你抱进浴盆，给你洗了澡",
+                   eid="ev-bathF", forced=True, her_stance="refuse", fact="bath")
+        v = self.EM.sync_home(self.now)
+        self.assertIn(v.get("type"), ("wronged", "anger"))
+        with open(self.EM.STATE, encoding="utf-8") as f:
+            raw = json.load(f)
+        rc = self.EM.recap(raw, self.now)
+        self.assertGreater(rc.get("neg", 0), 0.1)
+        self.assertIn("洗澡", v.get("cause") or v.get("why") or "")
+        types = {ep.get("type") for ep in raw["episodes"]}
+        self.assertNotIn("joy", types)
+        self.assertIn("wronged", types)
+
+    def test_willing_bath_still_joy(self):
+        self._state()
+        self._home("home_bath", self.now - 60, verb="主人给浴盆放了水，你开心地游进去拍水",
+                   eid="ev-bathW", forced=False, her_stance="accept", fact="bath")
+        v = self.EM.sync_home(self.now)
+        self.assertIn(v.get("type"), ("joy", "calm"))
+
+    def test_manual_fact_emotion_only_when_explicit(self):
+        self._state()
+        self._home("home_fact", self.now - 60, verb="主人把你抱去洗澡了", eid="ev-fact-e1",
+                   fact="manual", emotion="wronged", emotion_i=0.4)
+        v = self.EM.sync_home(self.now)
+        self.assertEqual(v.get("type"), "wronged")
+        self.assertAlmostEqual(v.get("i"), 0.4, delta=0.06)
+
+    def test_manual_fact_without_emotion_leaves_emotion(self):
+        self._state()
+        self._home("home_fact", self.now - 60, verb="窗外刮风了", eid="ev-fact-e2", fact="manual")
+        v = self.EM.sync_home(self.now)
+        self.assertFalse(v)
 
     def test_first_sync_does_not_backfill_old_home_events(self):
         with open(self.EM.STATE, "w", encoding="utf-8", newline="\n") as f:
@@ -556,6 +593,92 @@ class EmotionHomeTest(unittest.TestCase):
         self.assertEqual(v["type"], "anger")
         self.assertGreater(v["neg"], 0.5)
         self.assertFalse(os.path.exists(self.EM.STATE))
+
+
+class FactLayerSyncTest(unittest.TestCase):
+    """事实层：被强行抱去洗澡（forced）在 心情/欲望 里按“不情愿的事实”同步，不算开心、不算陪玩。"""
+    def setUp(self):
+        import mood
+        import desire
+        import ledger_v1
+        self.M = mood
+        self.D = desire
+        self.L = ledger_v1
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.tmp.name
+        self.old = (mood.STATE, desire.CONF, desire.STATE, ledger_v1.ROOT, ledger_v1.LOCK)
+        ledger_v1.ROOT = os.path.join(d, "ledger")
+        ledger_v1.LOCK = os.path.join(ledger_v1.ROOT, ".ledger.lock")
+        os.makedirs(ledger_v1.ROOT)
+        mood.STATE = os.path.join(d, "mood.json")
+        desire.CONF = os.path.join(d, "desires.json")
+        desire.STATE = os.path.join(d, "desire-state.json")
+        with open(desire.CONF, "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"desires": [
+                {"id": 4, "text": "主人陪我玩", "weight": 3, "base": 2,
+                 "rise_per_hour": 0, "decay_per_hour": 0,
+                 "satisfied_by": ["home_act", "home_bath"]}]}, f, ensure_ascii=False)
+        self.now = time.mktime(time.strptime("2026-12-16 22:50", "%Y-%m-%d %H:%M"))
+        with open(desire.STATE, "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"updated": self.now, "seen": [], "levels": {"4": 4.0}}, f)
+
+    def tearDown(self):
+        self.M.STATE, self.D.CONF, self.D.STATE, self.L.ROOT, self.L.LOCK = self.old
+        self.tmp.cleanup()
+
+    def _home(self, **row):
+        base = {"channel": "home", "who": "他", "at": self.now, "op": "home_bath",
+                "verbatim": "主人给浴盆放了水"}
+        base.update(row)
+        self.L.append("events", base, day="2026-12-16")
+
+    def test_forced_bath_lowers_mood(self):
+        base = self.M.tick(self.now - 1)
+        self.assertAlmostEqual(base, 62.0, places=1)
+        self._home(event_id="ev-mood-f", fact="bath", forced=True, her_stance="refuse",
+                   verbatim="主人把你抱进浴盆，给你洗了澡")
+        v = self.M.tick(self.now + 1)
+        self.assertAlmostEqual(v, base - 2, places=2)
+
+    def test_willing_bath_still_raises_mood(self):
+        base = self.M.tick(self.now - 1)
+        self._home(event_id="ev-mood-w", fact="bath", forced=False, her_stance="accept",
+                   verbatim="主人给浴盆放了水，你开心地游进去拍水")
+        v = self.M.tick(self.now + 1)
+        self.assertAlmostEqual(v, base + 4, places=2)
+
+    def test_forced_bath_does_not_satisfy_play_desire(self):
+        self._home(event_id="ev-des-f", fact="bath", forced=True, her_stance="refuse",
+                   verbatim="主人把你抱进浴盆，给你洗了澡")
+        _d, levels = self.D.tick(self.now + 1)
+        self.assertAlmostEqual(levels["4"], 4.0, places=2)
+
+    def test_willing_bath_still_satisfies_play_desire(self):
+        self._home(event_id="ev-des-w", fact="bath", forced=False, her_stance="accept",
+                   verbatim="主人给浴盆放了水，你开心地游进去拍水")
+        _d, levels = self.D.tick(self.now + 1)
+        self.assertAlmostEqual(levels["4"], 2.5, places=2)
+
+    def test_manual_fact_mood_delta(self):
+        base = self.M.tick(self.now - 1)
+        self._home(op="home_fact", event_id="ev-mf-1", fact="manual",
+                   verbatim="主人把你抱去洗澡了", mood_delta=6)
+        v = self.M.tick(self.now + 1)
+        self.assertAlmostEqual(v, base + 6, places=2)
+
+    def test_manual_fact_desire_delta(self):
+        self._home(op="home_fact", event_id="ev-mf-2", fact="manual",
+                   verbatim="主人给你买了新玩具", desire_id="4", desire_delta=-1)
+        _d, levels = self.D.tick(self.now + 1)
+        self.assertAlmostEqual(levels["4"], 3.0, places=2)
+
+    def test_manual_fact_without_fields_leaves_mood_and_desire(self):
+        base = self.M.tick(self.now - 1)
+        self._home(op="home_fact", event_id="ev-mf-3", fact="manual",
+                   verbatim="窗外刮风了")
+        self.assertAlmostEqual(self.M.tick(self.now + 1), base, places=2)
+        _d, levels = self.D.tick(self.now + 2)
+        self.assertAlmostEqual(levels["4"], 4.0, places=2)
 
 
 class EmotionDesignTest(unittest.TestCase):

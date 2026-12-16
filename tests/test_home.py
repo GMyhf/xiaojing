@@ -1078,6 +1078,129 @@ class HomeTest(unittest.TestCase):
         self.assertEqual(st["last_text"], "你画了个大圈")
 
 
+    def test_bath_accept_but_refusing_line_is_forced_fact(self):
+        now = time.time()
+        HW.tick_once(now=now)
+        self._drop_dec("bath", "bathFORCE", "accept",
+                       "（缩在被肚里）主人听，我想听风，不洗澡")
+        HW.tick_once(now=now + 2)
+        row = [r for r in self._events(now) if r.get("event_id") == "act-bathFORCE"][0]
+        self.assertEqual(row["op"], "home_bath")
+        self.assertTrue(row["forced"])
+        self.assertEqual(row["her_stance"], "refuse")
+        self.assertEqual(row["fact"], "bath")
+        self.assertIn("抱进浴盆", row["verbatim"])
+        self.assertIn("洗了澡", row["verbatim"])
+        self.assertNotIn("开心", row["verbatim"])
+        self.assertIn("不洗澡", row["her_line"])
+        st = json.load(open(HW.STATE, encoding="utf-8"))
+        self.assertEqual(st["place"], "浴盆")
+        self.assertEqual(st["doing"], "洗澡")
+        # 一天的卡片：事实（被抱去洗了澡）+ 她的话（不洗澡）并列，不再自相矛盾
+        day = HW.build_day(HW.day_key(now))
+        diff = day["cards"]["different"]
+        self.assertIn("抱进浴盆", diff["text"])
+        self.assertIn("洗了澡", diff["text"])
+        self.assertNotIn("开心", diff["text"])
+        self.assertIn("不洗澡", diff["line"])
+        # 事实注入：聊天/缸边互动的上下文里都有这条事实
+        pt = HW.prompt_text("", now=now + 30)
+        self.assertIn("已经发生在你身上的事实", pt)
+        self.assertIn("洗了澡", pt)
+        self.assertIn("你当时不想洗", pt)
+        self.assertIn("不洗澡", pt)
+        fl = HW.fact_lines(now + 30)
+        self.assertEqual(len(fl), 1)
+        self.assertIn("抱进浴盆", fl[0])
+        # 事实有时效：过了时效不再注入
+        self.assertEqual(HW.fact_lines(now + HW.FACT_PROMPT_TTL + 10), [])
+
+    def test_bath_willing_accept_is_fact_not_forced(self):
+        now = time.time()
+        HW.tick_once(now=now)
+        self._drop_dec("bath", "bathWILL", "accept", "（拍水）好呀")
+        HW.tick_once(now=now + 2)
+        row = [r for r in self._events(now) if r.get("event_id") == "act-bathWILL"][0]
+        self.assertEqual(row["op"], "home_bath")
+        self.assertFalse(row["forced"])
+        self.assertEqual(row["her_stance"], "accept")
+        self.assertEqual(row["fact"], "bath")
+        self.assertNotIn("抱进浴盆", row["verbatim"])
+        st = json.load(open(HW.STATE, encoding="utf-8"))
+        self.assertEqual(st["place"], "浴盆")
+        self.assertEqual(st["doing"], "拍水")
+        fl = HW.fact_lines(now + 30)
+        self.assertEqual(len(fl), 1)
+        self.assertIn("自己进去洗了澡", fl[0])
+        self.assertNotIn("不想洗", fl[0])
+
+    def test_bath_refuse_stays_out_no_fact(self):
+        now = time.time()
+        HW.tick_once(now=now)
+        self._drop_dec("bath", "bathREF", "refuse", "（摇头）不洗")
+        HW.tick_once(now=now + 2)
+        row = [r for r in self._events(now) if r.get("event_id") == "act-bathREF"][0]
+        self.assertEqual(row["op"], "home_decline")
+        self.assertNotIn("fact", row)
+        st = json.load(open(HW.STATE, encoding="utf-8"))
+        self.assertNotEqual(st["place"], "浴盆")
+        self.assertEqual(HW.fact_lines(now + 30), [])
+
+    def test_bath_line_refuses_detector(self):
+        self.assertTrue(HW.bath_line_refuses("（缩在被肚里）主人听，我想听风，不洗澡"))
+        self.assertTrue(HW.bath_line_refuses("不去！我要在被窝里听风声"))
+        self.assertTrue(HW.bath_line_refuses("（摇头）才不要"))
+        self.assertTrue(HW.bath_line_refuses("不要洗！"))
+        self.assertFalse(HW.bath_line_refuses("（拍水）好呀"))
+        self.assertFalse(HW.bath_line_refuses("（开心地游进去）洗香香"))
+
+    def test_add_fact_manual_writes_ledger_state_and_injects(self):
+        now = time.time()
+        HW.tick_once(now=now)
+        rec = HW.add_fact("主人把你强行抱去洗澡了", place="浴盆", doing="洗澡",
+                          now=now + 10)
+        self.assertEqual(rec["op"], "home_fact")
+        self.assertEqual(rec["fact"], "manual")
+        self.assertEqual(rec["verbatim"], "主人把你强行抱去洗澡了")
+        self.assertEqual(rec["fact_ttl"], HW.MANUAL_FACT_TTL)
+        rows = [r for r in self._events(now) if r.get("op") == "home_fact"]
+        self.assertEqual(len(rows), 1)
+        st = json.load(open(HW.STATE, encoding="utf-8"))
+        self.assertEqual(st["place"], "浴盆")
+        self.assertEqual(st["doing"], "洗澡")
+        self.assertEqual(st["last_op"], "home_fact")
+        fl = HW.fact_lines(now + 60)
+        self.assertTrue(any("主人写下的事实" in x and "强行抱去洗澡" in x for x in fl), fl)
+        pt = HW.prompt_text("", now=now + 60)
+        self.assertIn("已经发生在你身上的事实", pt)
+        self.assertIn("强行抱去洗澡", pt)
+        # 页面口吻：账本第二人称 → 页面第一人称
+        day = HW.build_day(HW.day_key(now))
+        hit = [x for x in day["items"] if x["op"] == "home_fact"]
+        self.assertEqual(hit[-1]["text"], "主人把我强行抱去洗澡了")
+        # 默认 3 小时后不再注入
+        self.assertEqual(HW.fact_lines(now + HW.MANUAL_FACT_TTL + 100), [])
+        # 可选字段原样进事实事件（由四合一按它同步）
+        rec2 = HW.add_fact("今天捡到一颗小石头", ttl_min=30, mood_delta=5,
+                           emotion="joy", emotion_i=0.5, desire_id=4, desire_delta=-1,
+                           now=now + 20)
+        self.assertEqual(rec2["fact_ttl"], 1800)
+        self.assertEqual(rec2["mood_delta"], 5)
+        self.assertEqual(rec2["emotion"], "joy")
+        self.assertEqual(rec2["desire_id"], "4")
+        self.assertEqual(rec2["desire_delta"], -1)
+        late = HW.fact_lines(now + 31 * 60 + 20)
+        self.assertFalse(any("小石头" in x for x in late), late)      # ttl_min=30 的已过期
+        self.assertTrue(any("洗澡" in x for x in late), late)          # 默认 3 小时的还在
+        self.assertEqual(HW.fact_lines(now + HW.MANUAL_FACT_TTL + 100), [])
+
+    def test_add_fact_rejects_empty(self):
+        with self.assertRaises(ValueError):
+            HW.add_fact("   ")
+        with self.assertRaises(ValueError):
+            HW.add_fact(None)
+
+
 class HomeLinesTest(unittest.TestCase):
     def _ctx(self, **kw):
         c = {"hour": 12.0, "belly": 60.0, "sleepy": 40.0, "lonely": 45.0,

@@ -317,6 +317,47 @@ class SpeakerFixTest(Base):
             self.assertNotIn(bad, text)
 
 
+class FactBathTest(Base):
+    """事实层进记忆：被强行抱去洗澡记成事实原文，不写成“开心游进去”；主人手写的事实也有条目。"""
+    def test_forced_bath_memory_text_and_flag(self):
+        self.ledger("2026-12-07", [
+            {"channel": "home", "op": "home_bath", "who": "他",
+             "verbatim": "主人把你抱进浴盆，给你洗了澡", "at": self.now - 300,
+             "event_id": "act-b1", "forced": True, "her_stance": "refuse",
+             "fact": "bath", "her_line": "（缩在被肚里）主人听，我想听风，不洗澡"},
+            {"channel": "home", "op": "home_bath", "who": "他",
+             "verbatim": "主人给浴盆放了水，你开心地游进去拍水", "at": self.now - 200,
+             "event_id": "act-b2", "forced": False, "her_stance": "accept", "fact": "bath"},
+        ])
+        ME.ensure_built(self.now)
+        rows = [r for r in ME._events() if r.get("kind") == "bath"]
+        self.assertEqual(len(rows), 2)
+        f = [r for r in rows if r.get("ref") == "act-b1"][0]
+        self.assertTrue(f.get("forced"))
+        self.assertEqual(ME._fmt(f), "主人把你抱进浴盆，给你洗了澡")
+        w = [r for r in rows if r.get("ref") == "act-b2"][0]
+        self.assertFalse(w.get("forced"))
+        self.assertEqual(ME._fmt(w), "主人给你放了洗澡水")
+        items, _cov, _why = ME.retrieve("今天洗澡了吗", now=self.now + 60, topk=3)
+        self.assertIn("抱进浴盆", "；".join(items))
+        says = [r for r in ME._events() if r.get("kind") == "talk" and "不洗澡" in str(r.get("text"))]
+        self.assertTrue(says)
+
+    def test_manual_fact_goes_to_memory_and_recall(self):
+        self.ledger("2026-12-07", [
+            {"channel": "home", "op": "home_fact", "who": "他",
+             "verbatim": "主人把你强行抱去洗澡了", "at": self.now - 120,
+             "event_id": "fact-1", "fact": "manual", "mood_delta": 3},
+        ])
+        ME.ensure_built(self.now)
+        rows = [r for r in ME._events() if r.get("kind") == "fact"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["text"], "主人把你强行抱去洗澡了")
+        self.assertEqual(ME._fmt(rows[0]), "主人把你强行抱去洗澡了")
+        items, _cov, _why = ME.retrieve("今天洗澡了吗", now=self.now + 60, topk=3)
+        self.assertIn("强行抱去洗澡", "；".join(items))
+
+
 class PerfTest(Base):
     def test_retrieve_with_3000_events_is_fast(self):
         rows = []

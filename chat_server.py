@@ -786,6 +786,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/home/act":
             self._home_act()
             return
+        if p == "/api/home/fact":
+            self._home_fact()
+            return
         if p == "/api/wake":
             if self.client_address[0] not in ("127.0.0.1", "::1"):
                 self._send(403, json.dumps({"error": "local only"}, ensure_ascii=False))
@@ -894,6 +897,55 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(200, body, ctype, headers={"X-Content-Type-Options": "nosniff",
                                               "Cache-Control": "no-store"})
+
+    def _home_fact(self):
+        """主人亲手写一条事实：写进账本事实事件（注入聊天/互动、进记忆；可选同步场景/情绪/心情/欲望）。"""
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            self._send(403, json.dumps({"error": "local only"}, ensure_ascii=False))
+            return
+        origin = self.headers.get("Origin")
+        if origin:
+            host = self.headers.get("Host") or ""
+            if not host or origin.split("://", 1)[-1] != host:
+                self._send(403, json.dumps({"error": "bad origin"}, ensure_ascii=False))
+                return
+        site = self.headers.get("Sec-Fetch-Site")
+        if site and site not in ("same-origin", "none"):
+            self._send(403, json.dumps({"error": "cross-site"}, ensure_ascii=False))
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0 or n > 8192:
+            self._send(413, json.dumps({"error": "bad body"}, ensure_ascii=False))
+            return
+        try:
+            data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except Exception:
+            self._send(400, json.dumps({"error": "bad json"}, ensure_ascii=False))
+            return
+        if not isinstance(data, dict):
+            self._send(400, json.dumps({"error": "bad json"}, ensure_ascii=False))
+            return
+        try:
+            rec = HW.add_fact(
+                data.get("text"),
+                place=data.get("place"), doing=data.get("doing"),
+                emotion=data.get("emotion"), emotion_i=data.get("emotion_i"),
+                mood_delta=data.get("mood_delta"),
+                desire_id=data.get("desire_id"), desire_delta=data.get("desire_delta"),
+                ttl_min=data.get("ttl_min"))
+        except ValueError as e:
+            msg = "empty fact" if "empty" in str(e) else str(e)
+            self._send(400, json.dumps({"error": msg}, ensure_ascii=False))
+            return
+        except Exception as e:
+            log_line("add_fact fail: %s" % e)
+            self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+        self._send(200, json.dumps({"ok": True, "event": rec}, ensure_ascii=False),
+                   headers={"Cache-Control": "no-store"})
 
     def _home_act(self):
         if self.client_address[0] not in ("127.0.0.1", "::1"):

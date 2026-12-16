@@ -617,7 +617,7 @@ def _home_rows(now, sig):
     return rows, cur
 
 
-def _home_feel(st, op, verb, at):
+def _home_feel(st, op, verb, at, row=None):
     """家里发生的事 → 和聊天里同等效力的情绪。"""
     cause = _clip(verb, 30)
     if op == "home_feed":
@@ -631,9 +631,25 @@ def _home_feel(st, op, verb, at):
         _add(st, "calm", 0.25 if hot else 0.50, "主人", cause or "主人来了", op, at)
         _soften(st, ("fear", "sad"), 0.60, at)
     elif op == "home_bath":
-        _add(st, "joy", 0.45, "主人", cause or "主人给放了洗澡水", op, at)
-        _add(st, "calm", 0.30, "主人", cause or "主人给放了洗澡水", op, at)
-        _soften(st, ("anger", "wronged"), 0.20, at)
+        row = row or {}
+        if row.get("forced") or str(row.get("her_stance") or "") == "refuse":
+            # 不想洗还是被主人抱进浴盆洗了：这是委屈/有点气，不是开心
+            _add(st, "wronged", 0.32, "主人", "不想洗澡，还是被主人抱进浴盆洗了", op, at)
+            _add(st, "anger", 0.14, "主人", "不想洗澡，还是被主人抱进浴盆洗了", op, at)
+        else:
+            _add(st, "joy", 0.45, "主人", cause or "主人给放了洗澡水", op, at)
+            _add(st, "calm", 0.30, "主人", cause or "主人给放了洗澡水", op, at)
+            _soften(st, ("anger", "wronged"), 0.20, at)
+    elif op == "home_fact":
+        # 主人亲手写的事实：显式给了情绪才动情绪（不靠词表猜）
+        row = row or {}
+        typ = str(row.get("emotion") or "")
+        if typ in TYPES:
+            try:
+                k = max(0.05, min(1.0, float(row.get("emotion_i"))))
+            except (TypeError, ValueError):
+                k = 0.3
+            _add(st, typ, k, "主人", cause or "主人告诉你的事", op, at)
     elif op in ("home_act", "home_note_seen", "home_trace_seen"):
         # 主人到缸边坐过/留过便签：人就在旁边，怕和难过先下去一点
         _add(st, "calm", 0.30, "主人", cause or "主人在旁边", op, at)
@@ -667,7 +683,7 @@ def sync_home(now=None):
                 continue
             at = float(r.get("at") or now)
             op = r.get("op") or ""
-            _home_feel(st, op, str(r.get("verbatim") or ""), at)
+            _home_feel(st, op, str(r.get("verbatim") or ""), at, r)
             fop = {"home_feed": "feed", "home_bath": "play",
                    "home_greet": "return"}.get(op)
             if fop:

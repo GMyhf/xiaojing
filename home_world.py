@@ -947,11 +947,123 @@ def sanitize_her_line(line):
     return out if len(out) <= 48 else ""
 
 
-def _act_apply(st, ctx, now, data):
+BATH_REFUSE_RE = re.compile(
+    r"不(?:想|要|太|爱)?(?:去|洗)|不洗|不想去|不要|不去|才不|别(?:洗|放|碰|弄|抱)|讨厌洗|没门")
+FACT_PROMPT_TTL = 90 * 60   # 事实注入时效：最近 90 分钟真实发生在她身上的事
+MANUAL_FACT_TTL = 3 * 3600  # 主人亲手写的事实：默认注入 3 小时（可用 ttl_min 改）
+
+
+def add_fact(text, place=None, doing=None, emotion=None, emotion_i=None,
+             mood_delta=None, desire_id=None, desire_delta=None,
+             ttl_min=None, now=None):
+    """主人直接写下的一条事实 → 账本事实事件（op=home_fact, fact=manual）。
+
+    可选同步：place/doing 改她此刻的场景；emotion(+emotion_i)/mood_delta/desire_id(+desire_delta)
+    由四合一按这条事实事件同步（情绪/心情/欲望）。返回写进账本的事件 dict。
+    """
+    now = time.time() if now is None else now
+    text = re.sub(r"\s+", " ", str(text or "")).strip()[:300]
+    if not text:
+        raise ValueError("empty fact")
+    ttl = int(_float(ttl_min, 0) * 60) or MANUAL_FACT_TTL
+    uid = "fact-%d-%s" % (int(now * 1000),
+                          hashlib.sha1((text + "|" + str(now)).encode("utf-8")).hexdigest()[:6])
+    st = load_state(now)
+    if place and str(place).strip():
+        st["place"] = str(place).strip()[:12]
+    if doing and str(doing).strip():
+        st["doing"] = str(doing).strip()[:12]
+    if (place and str(place).strip()) or (doing and str(doing).strip()):
+        st["activity_key"] = "fact"
+        st["do_until"] = now + min(ttl, 30 * 60)
+    extra = {"fact": "manual", "fact_ttl": ttl}
+    if emotion and str(emotion) in ("anger", "wronged", "sad", "fear", "joy", "calm"):
+        extra["emotion"] = str(emotion)
+        extra["emotion_i"] = max(0.05, min(1.0, _float(emotion_i, 0.3)))
+    if mood_delta is not None:
+        extra["mood_delta"] = max(-20.0, min(20.0, _float(mood_delta, 0.0)))
+    if desire_id is not None and desire_delta is not None:
+        extra["desire_id"] = str(desire_id)
+        extra["desire_delta"] = max(-2.0, min(2.0, _float(desire_delta, 0.0)))
+    rec = _event(st, now, "fact-%d" % int(now * 1000), "home_fact", text,
+                 who="他", event_id=uid, extra=extra)
+    _append_events([rec])
+    st["last_event_id"] = uid
+    st["last_op"] = "home_fact"
+    st["last_changed"] = now
+    st["last_text"] = text
+    st["last_her_line"] = ""
+    recent = list(st.get("recent_texts") or [])
+    if text not in recent:
+        recent.append(text)
+    st["recent_texts"] = recent[-8:]
+    st["updated_at"] = now
+    write_json(STATE, st)
+    try:
+        _write_day_cache(now)
+    except Exception as e:
+        log("day cache fail: %s" % e)
+    return rec
+
+
+def bath_line_refuses(line):
+    """她嘴上是不是在拒绝洗澡：do 和 line 打架时，以她真正说出口的 line 为准。"""
+    return bool(BATH_REFUSE_RE.search(str(line or "")))
+
+
+def fact_lines(now=None, max_age=None):
+    """最近真实发生在她身上的事实（主人对她做的身体/环境事实，账本里带 fact 字段的家事件）。
+
+    给聊天/缸边互动当“已知事实”：不是谁说的话，也不是她自己选的；发生过就认，不管她当时愿不愿意。
+    只读账本，不写任何文件。
+    """
+    if not enabled():
+        return []
+    now = time.time() if now is None else now
+    ttl = FACT_PROMPT_TTL if max_age is None else max_age
+    rows = []
+    try:
+        for i in (1, 0):
+            rows.extend(L.read("events", day_key(now - i * 86400)))
+    except Exception:
+        return []
+    hits = []
+    for r in rows:
+        if r.get("channel") != "home" or not r.get("fact"):
+            continue
+        at = _float(r.get("at"), 0)
+        row_ttl = _float(r.get("fact_ttl"), 0) or ttl
+        if at <= 0 or at > now + 60 or now - at > row_ttl:
+            continue
+        hits.append((at, r))
+    hits.sort(key=lambda x: x[0])
+    lines = []
+    for at, r in hits[-4:]:
+        hm = time.strftime("%H:%M", time.localtime(at))
+        verb = str(r.get("verbatim") or "").strip("。")
+        forced = bool(r.get("forced")) or str(r.get("her_stance") or "") == "refuse"
+        her = str(r.get("her_line") or "").strip()
+        if r.get("fact") == "manual":
+            lines.append("%s 主人写下的事实：%s" % (hm, verb))
+            continue
+        if r.get("fact") == "bath" and forced:
+            s = "%s %s——你当时不想洗，但还是被主人放进浴盆洗了。" % (hm, verb)
+        elif r.get("fact") == "bath":
+            s = "%s 主人给浴盆放了洗澡水，你自己进去洗了澡。" % hm
+        else:
+            s = "%s %s。" % (hm, verb)
+        if her and forced:
+            s += "你当时说「%s」。" % her
+        lines.append(s)
+    return lines
+
+
+def _act_apply(st, ctx, now, data, meta=None):
     """把一个动作落到状态上；返回 (op, verb) 或 None 表示不处理。
 
     她醒着时优先按她自己的决定（data["decision"]）落；没带决定（模型没回/桥断了）
     才走原先的固定反应兜底。睡着这类身体事实永远优先。
+    meta：可选 dict，落“事实层”字段（fact/forced/her_stance），只由调用方合并进账本事件。
     """
     action = str(data.get("action") or "")
     if action not in ACTIONS:
@@ -973,7 +1085,7 @@ def _act_apply(st, ctx, now, data):
             return out
     dec = data.get("decision")
     if isinstance(dec, dict) and dec.get("do"):
-        out = _act_by_her(st, ctx, now, action, dec, rng)
+        out = _act_by_her(st, ctx, now, action, dec, rng, meta=meta)
         if out:
             return out
     # 下面是没有她自己的决定时的兜底（句子池 + 旧规则）。
@@ -1029,6 +1141,8 @@ def _act_apply(st, ctx, now, data):
         st["doing"] = "拍水"
         st["activity_key"] = "bath"
         st["do_until"] = now + 6 * 60
+        if meta is not None:
+            meta.update({"fact": "bath", "forced": False, "her_stance": "accept"})
         return "home_bath", HL.pick(
             "act_bath", ctx, st, rng,
             fallback="主人给浴盆放了水，你开心地游进去拍水")
@@ -1128,9 +1242,10 @@ def _act_asleep(st, ctx, now, action, rng):
     return "home_quiet", "主人到缸边看了看，你睡得正香"
 
 
-def _act_by_her(st, ctx, now, action, dec, rng):
+def _act_by_her(st, ctx, now, action, dec, rng, meta=None):
     """按她自己的选择落状态：她的 do 决定效果，旁白始终用事情本身的句子。"""
     do = str(dec.get("do") or "")
+    line = str(dec.get("line") or "")
 
     def say(pool, fallback):
         return HL.pick(pool, ctx, st, rng, fallback=fallback)
@@ -1162,10 +1277,21 @@ def _act_by_her(st, ctx, now, action, dec, rng):
         return None
     if action == "bath":
         if do == "accept":
+            if bath_line_refuses(line):
+                # 嘴上在拒绝、却被主人抱进了浴盆：落成“被主人洗了澡”的事实（不是她开心游进去的）
+                st["place"] = "浴盆"
+                st["doing"] = "洗澡"
+                st["activity_key"] = "bath"
+                st["do_until"] = now + 6 * 60
+                if meta is not None:
+                    meta.update({"fact": "bath", "forced": True, "her_stance": "refuse"})
+                return "home_bath", "主人把你抱进浴盆，给你洗了澡"
             st["place"] = "浴盆"
             st["doing"] = "拍水"
             st["activity_key"] = "bath"
             st["do_until"] = now + 6 * 60
+            if meta is not None:
+                meta.update({"fact": "bath", "forced": False, "her_stance": "accept"})
             return "home_bath", say("act_bath", "主人给浴盆放了水，你开心地游进去拍水")
         if do == "refuse":
             return "home_decline", say(
@@ -1345,8 +1471,9 @@ def _consume_inbox(st, ctx, now, dry=False):
             _done(path, name, dry)
             continue
         has_master = True
+        meta = {}
         try:
-            out = _act_apply(st, ctx, now, data) if isinstance(data, dict) else None
+            out = _act_apply(st, ctx, now, data, meta=meta) if isinstance(data, dict) else None
         except Exception as e:
             log("act %s fail: %s" % (name, e))
             out = None
@@ -1364,6 +1491,9 @@ def _consume_inbox(st, ctx, now, dry=False):
             if act_name:
                 extra = extra or {}
                 extra["act"] = act_name
+            if meta:
+                extra = extra or {}
+                extra.update(meta)
             events.append(_event(st, now, "act-" + uid, op, verb, who="他",
                                  event_id="act-" + uid, extra=extra))
         _done(path, name, dry)
@@ -1701,7 +1831,7 @@ def tick_once(dry=False, now=None):
 HIGHLIGHT_OPS = ("home_play", "home_draw", "home_collect", "home_observe",
                  "home_explore", "home_wait", "home_note", "home_note_seen",
                  "home_feed", "home_bath", "home_greet", "home_trace_seen",
-                 "home_voice", "home_wake", "home_ask")
+                 "home_voice", "home_wake", "home_ask", "home_fact")
 
 
 def highlights(now=None, limit=5):
@@ -1751,7 +1881,7 @@ def build_day(day=None, write=False):
         })
     notable_ops = ("home_draw", "home_collect", "home_observe", "home_play",
                    "home_explore", "home_note", "home_greet", "home_bath",
-                   "home_voice", "home_ask")
+                   "home_voice", "home_ask", "home_fact")
     for_you = None
     for x in reversed(items):
         if x["trace"] or x["op"] in ("home_note", "home_note_seen", "home_trace_seen"):
@@ -1926,6 +2056,11 @@ def prompt_text(query="", now=None, with_recent=False):
         for x in ex:
             lines.append("  %d 分钟前 主人：%s → 你：%s" % (
                 x["mins"], x["master"], x["her"]))
+    fl = fact_lines(now)
+    if fl:
+        lines.append("- 已经发生在你身上的事实（实际发生的事实，不是谁说的话，也不是你自己选的；"
+                     "主人问起或正好相关时照实认，别否认、也别反着说）：")
+        lines.extend("  " + x for x in fl)
     homes = [h for h in highlights(now, limit=8) if h.get("op") != "home_voice"][-2:]
     if homes and not with_recent:
         lines.append("- 今天在家发生过：%s。这些是你自己的记忆，主人问起或正好相关时说一件，"

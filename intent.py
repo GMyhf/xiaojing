@@ -343,6 +343,13 @@ def _state_block(ctx, st, now):
             st.get("place") or "水里", st.get("doing") or "待着",
             ("，手里拿着" + str(st.get("holding"))) if st.get("holding") else ""),
     ]
+    try:
+        fl = HW.fact_lines(now)
+    except Exception:
+        fl = []
+    if fl:
+        lines.append("- 已经发生在你身上的事实（不是谁说的话，也不是你自己选的；别否认、别反着说）：")
+        lines.extend("  " + x for x in fl)
     lp = st.get("last_play") or {}
     played = PLAY_WORD.get(lp.get("kind"))
     if played and 0 <= now - _float(lp.get("at"), 0) <= 1800:
@@ -504,7 +511,8 @@ def react(action, text, ctx, st, now):
         "【主人刚做的事】\n%s。\n\n"
         "%s"
         "【你可以怎么回】\n%s\n\n"
-        "选一个最像你现在会做的，不要总选最乖的那个；饱了可以不吃，被烦了可以躲。\n"
+        "选一个最像你现在会做的，不要总选最乖的那个；饱了可以不吃，被烦了可以躲、不想洗就说不想。\n"
+        "do 要和 line 的态度一致：line 里在拒绝，就别选 accept。\n"
         "%s"
         "只回一行 JSON，不要别的字：{\"do\":\"选项\",\"line\":\"…\"}，do 从上面选项里选、不能空。\n"
         "line 里（）内写动作或神态，括号外才是说出口的话，比如（摇摇头）不要；两边合计 20 字内，没有就留空。\n"
