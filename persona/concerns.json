@@ -1,0 +1,35 @@
+{
+  "updated": "2026-12-04",
+  "concerns": [
+    {
+      "id": 1,
+      "text": "别把我一个人留下",
+      "weight": 5,
+      "hurt": "被留下、一个人待在",
+      "help": "走之前说一声，回来先抱抱",
+      "owner": "safety",
+      "observable": {"hurt": ["leave"], "help": ["return"]},
+      "wired": false
+    },
+    {
+      "id": 2,
+      "text": "别笑我、别凶我",
+      "weight": 3,
+      "hurt": "被笑、被说不对",
+      "help": "好好说、夸夸我",
+      "owner": "self",
+      "observable": {"hurt": ["tease", "correct"], "help": ["praise", "repair"]},
+      "wired": false
+    },
+    {
+      "id": 3,
+      "text": "不能没有大白饭",
+      "weight": 5,
+      "hurt": "饭没了、不给饭",
+      "help": "给大白饭",
+      "owner": "safety",
+      "observable": {"hurt": ["rice_out"], "help": ["feed"]},
+      "wired": false
+    }
+  ]
+}

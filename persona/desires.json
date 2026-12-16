@@ -1,0 +1,70 @@
+{
+  "updated": "2026-12-13",
+  "note": "小鲸的欲望配置。level 0-5；想头按 rise_per_hour 自己长，被满足时降；事件再加减。家里到缸边的互动也算数（home_feed=小饼干）。",
+  "desires": [
+    {
+      "id": 1,
+      "text": "大白饭",
+      "weight": 5,
+      "base": 3,
+      "decay_per_hour": 0.6,
+      "satisfied_by": [
+        "feed",
+        "home_feed"
+      ],
+      "unmet_by": [
+        "rice_out"
+      ],
+      "rise_per_hour": 0.45
+    },
+    {
+      "id": 2,
+      "text": "被主人抱着贴着",
+      "weight": 4,
+      "base": 2,
+      "decay_per_hour": 0.35,
+      "satisfied_by": [
+        "pet",
+        "praise"
+      ],
+      "unmet_by": [
+        "leave",
+        "tease",
+        "correct"
+      ],
+      "rise_per_hour": 0.3
+    },
+    {
+      "id": 3,
+      "text": "被好好说话",
+      "weight": 3,
+      "base": 2,
+      "decay_per_hour": 0.25,
+      "satisfied_by": [
+        "praise",
+        "repair"
+      ],
+      "unmet_by": [
+        "tease",
+        "correct"
+      ],
+      "rise_per_hour": 0.18
+    },
+    {
+      "id": 4,
+      "text": "主人陪我玩",
+      "weight": 3,
+      "base": 2,
+      "decay_per_hour": 0.4,
+      "satisfied_by": [
+        "play",
+        "home_act",
+        "home_bath"
+      ],
+      "unmet_by": [
+        "leave"
+      ],
+      "rise_per_hour": 0.35
+    }
+  ]
+}

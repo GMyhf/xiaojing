@@ -1,0 +1,17 @@
+{
+  "_note": "小鲸的事件→关切映射。",
+  "version": "v1",
+  "mapping": {
+    "leave": {"hurt": [1], "help": []},
+    "tease": {"hurt": [2], "help": []},
+    "correct": {"hurt": [2], "help": []},
+    "rice_out": {"hurt": [3], "help": []},
+    "return": {"hurt": [], "help": [1]},
+    "praise": {"hurt": [], "help": [2]},
+    "repair": {"hurt": [], "help": [2, 3]},
+    "pet": {"hurt": [], "help": [1, 2]},
+    "feed": {"hurt": [], "help": [3]},
+    "play": {"hurt": [], "help": [1]},
+    "photo": {"hurt": [], "help": []}
+  }
+}

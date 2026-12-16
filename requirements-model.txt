@@ -1,0 +1,15 @@
+# 核心网页/家/记忆/情绪/欲望只用 Python 标准库，无需安装任何第三方包。
+# 本地小模型服务（model_server.py）需要下面这些（建议 NVIDIA 显卡，约 8GB 显存）：
+torch
+transformers>=4.55
+accelerate
+bitsandbytes
+fastapi
+uvicorn
+pydantic
+huggingface_hub
+modelscope
+
+# 可选：语义向量服务 embed_server.py 用 torch + transformers 把 BAAI/bge-base-zh-v1.5 下到本地缓存
+# 可选：语音 voice.py 需要 piper-tts 与系统里的 ffmpeg；语音模型已在 models/piper/
+#   pip install piper-tts
