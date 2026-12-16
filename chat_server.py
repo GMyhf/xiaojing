@@ -256,11 +256,15 @@ def log_line(msg):
 
 
 _spawn_at = [0.0]
+_model_proc = [None]
 
 
 def _spawn_model():
     if not settings.MODEL_AUTOSTART:
         return False
+    cur = _model_proc[0]
+    if cur is not None and cur.poll() is None:
+        return True
     env = dict(os.environ)
     try:
         os.makedirs(os.path.join(HERE, "session"), exist_ok=True)
@@ -268,6 +272,7 @@ def _spawn_model():
         p = subprocess.Popen(settings.MODEL_SERVER_CMD, env=env, cwd=HERE,
                              stdout=out, stderr=out,
                              creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        _model_proc[0] = p
         _spawn_at[0] = time.time()
         log_line("spawn model pid=%s" % p.pid)
         return True
