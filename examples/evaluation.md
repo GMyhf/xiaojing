@@ -2,11 +2,11 @@
 
 本项目的验证分三层：**单元测试**（可重复、沙盒）、**真实运行记录**（初始状态 + 本地 4B 模型）、**手工边界检查**。下面如实列出结果，包括不理想的地方。
 
-## 一、自动化测试（391 项，全部通过）
+## 一、自动化测试（426 项，全部通过）
 
 ```bash
 python -m unittest discover -s tests
-# Ran 391 tests ... OK
+# Ran 426 tests ... OK
 ```
 
 | 文件 | 用例数 | 覆盖 |
@@ -71,7 +71,7 @@ python -m unittest discover -s tests
 ## 四、怎么自己验证
 
 ```bash
-python -m unittest discover -s tests     # 391 项单元测试
+python -m unittest discover -s tests     # 426 项单元测试
 python run.py                            # 从初始状态真实运行，打开 http://127.0.0.1:8791/
 python run.py --reset                    # 归档当前数据，回到初始状态重新测
 ```

@@ -397,14 +397,15 @@ def _lat(label, t0, ok):
         pass
 
 
-def _call(user_text, max_tokens=90, attempts=1, timeout=15, label=""):
+def _call(user_text, max_tokens=90, attempts=1, timeout=15, label="", priority=2,
+          temperature=0.85):
     t0 = time.time()
     try:
         out = brain.call_model(
             [{"role": "system", "content": _persona_system()},
              {"role": "user", "content": user_text}],
-            max_tokens=max_tokens, temperature=0.85,
-            timeout=timeout, attempts=attempts, priority=2)
+            max_tokens=max_tokens, temperature=temperature,
+            timeout=timeout, attempts=attempts, priority=priority)
         _lat("intent:" + (label or "?"), t0, True)
         return out
     except Exception:
@@ -412,7 +413,7 @@ def _call(user_text, max_tokens=90, attempts=1, timeout=15, label=""):
         return ""
 
 
-def _parse(raw, allowed):
+def _parse(raw, allowed, fallback_do=None):
     if not raw:
         return None
     m = re.search(r"\{.*\}", raw, re.S)
@@ -424,19 +425,25 @@ def _parse(raw, allowed):
     except Exception:
         obj = None
     if isinstance(obj, dict):
-        # 小模型偶尔在键后面带空格（"do "），先收干净
+        # 小模型偶尔在键后面带空格（"do "）或把 line 写成“线”，先收干净
         obj = {str(k).strip(): v for k, v in obj.items()}
         do = str(obj.get("do") or "").strip().strip('"“”')
         line = obj.get("line")
+        if line is None:
+            line = obj.get("线")
     else:
-        # 坏 JSON（全角冒号、引号错位）时按字段硬抠
-        md = re.search(r'"do\s*"?\s*[:：]\s*"?([A-Za-z_]+)"?', raw)
-        ml = re.search(r'"line\s*"?\s*[:：]\s*"?([^"]*)"?', raw)
+        # 坏 JSON（全角冒号、点号、引号错位、line 写成“线”）时按字段硬抠
+        md = re.search(r'"do\s*"?\s*[:：.]\s*"?([A-Za-z_]+)"?', raw)
+        ml = re.search(r'"(?:line|线)\s*"?\s*[:：.]\s*"?([^"]*)"?', raw)
         do = md.group(1).strip() if md else ""
         line = ml.group(1) if ml else ""
+    safe = sanitize_line(line)
     if do not in allowed:
-        return None
-    return {"do": do, "line": sanitize_line(line)}
+        if fallback_do and safe:
+            do = fallback_do
+        else:
+            return None
+    return {"do": do, "line": safe}
 
 
 _PUNCT = str.maketrans({"،": "，", "؛": "；", "؟": "？",
@@ -520,9 +527,31 @@ def react(action, text, ctx, st, now):
     ) % (_state_block(ctx, st, now), what, chat_block, opt, soft,
          next(iter(choices)))
     allowed = tuple(choices.keys())
+
+    def _too_full(g):
+        try:
+            belly = float(ctx.get("belly", 50) or 50)
+        except (TypeError, ValueError):
+            belly = 50
+        return belly >= 85 and bool(re.search(
+            r"饿|想吃|要吃|要大白饭|再来一碗|大白饭|给[^，。！？]{0,3}饭",
+            (g or {}).get("line") or ""))
+
+    extra_full = ""
     for _ in range(2):
-        got = _parse(_call(prompt, max_tokens=90, attempts=1, timeout=20, label='react'), allowed)
+        # 缸边互动走用户优先档、单次最多等 8 秒；模型没回/超时立刻交给家里池子兜底，不连续重试两次
+        raw = _call(prompt + extra_full, max_tokens=90, attempts=1, timeout=8, label='react',
+                    priority=1, temperature=0.6)
+        if not raw:
+            break
+        got = _parse(raw, allowed, fallback_do=allowed[0])
         if got:
+            if _too_full(got):
+                if not extra_full:
+                    extra_full = ("\n\n【注意】你现在肚子很饱（刚吃饱），不要提饿、想吃、要饭、"
+                                  "大白饭；换个说法回应。")
+                    continue
+                got["line"] = "（摸摸肚子）吃饱啦～"
             return got
     return None
 
@@ -530,7 +559,10 @@ def react(action, text, ctx, st, now):
 def _clean_say(text):
     """她想跟主人说的话：去掉修饰记号，收短；不用引号包，发出去就是一句话。"""
     s = re.sub(r"[*_#`\[\]【】<>]", "", str(text or ""))
+    s = re.sub(r"(?i)white", "白", s)
+    s = re.sub(r"[A-Za-z]+", "", s)
     s = re.sub(r"\s+", " ", s).strip().strip("“”\"").rstrip("。")
+    s = s.replace("大饭", "大白饭")
     return s[:60] if s else ""
 
 

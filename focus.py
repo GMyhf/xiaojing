@@ -6,7 +6,8 @@ import emotion as EM
 
 QUESTION_RE = re.compile(
     r"[?？]|吗|什么|怎么|为什么|哪(?:里|儿|个)?|谁|多少|几点|多久|是不是|好不好|要不要|"
-    r"饿不饿|开心吗|在不在|有没有|能不能|可不可以"
+    r"饿不饿|开心吗|在不在|有没有|能不能|可不可以|"
+    r"(?:看到|看见|碰见|找到|听见|听到)[^，。！？?？]{0,8}(?:没|没有)"
 )
 BACKCHANNEL = {
     "嗯", "嗯嗯", "哦", "噢", "好", "好的", "好呀", "对", "对的", "是", "是的",
@@ -54,6 +55,10 @@ def _build(user, speaker="主人", op="", em=None, scene_text="", sight=False, h
         return "先说你看见照片里的一样东西，一句话；别翻旧话。"
     if speaker == "陌生人":
         return "先往后躲一点，话短；不要叫他主人，不要跟他走。"
+    if speaker == "主人" and re.search(r"不要老是问|别再问|都答应你|明天再|明天带|明天去|今天先|今天不|很晚", u):
+        return "主人已经说好明天再去了/现在要先做别的：别再反复追问同一件事；可以撒娇说等不及、提一个小条件，或换个玩法，短一句就好。"
+    if speaker == "主人" and re.search(r"(?:有了|吃饱).{0,8}不要主人|不要主人(?:啦|了)|不认主人(?:啦|了)", u):
+        return "主人在逗你玩（不是真问你要不要认别人）：别搬家规、别答“只有一个主人”，撒娇、回嘴、说饭要主人也要都行。"
     if speaker == "主人" and (EM.AFFECTION_NAME_RE.search(u)
                               or (em and em.get("op") == "tease")):
         return "主人在亲昵地叫你小名/逗你玩，不是真骂你；这是闹着玩：可以笑、学他、淘气地回嘴、假凶一下又凑回去，或者玩着没理，别板着脸像大人一样讲道理。"
@@ -63,6 +68,8 @@ def _build(user, speaker="主人", op="", em=None, scene_text="", sight=False, h
                         and not (target == "陌生人" and em.get("type") == "fear"))
         if not wrong_person:
             return "先说让你难受的这件事；短一点，别讨好，也别说没事。"
+    if speaker == "主人" and re.search(r"(?:看到|看见|碰见|找到)[^，。！？]{0,8}(?:没|没有)", u):
+        return "先照【此刻在家】和你刚才真实看到的回答主人：看到/没看到就照实说一句，别反问主人在不在、也别答成想贴贴。"
     if (re.search(r"(?:吃|咬|尝|舔|啃)(?:一|两|一?小)?口", u)
             or re.search(r"吃(?:掉|了)?(?:小鲸|鲸鲸|小鱼|宝宝|你)", u)) and not re.search(
             r"(?:饭|饼干|鱼饲料|大白饭|果|糖|零食|汤|面)", u):

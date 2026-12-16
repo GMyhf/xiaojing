@@ -21,6 +21,7 @@ LEDGER = os.path.join(ROOT, "ledger")
 SEEN = os.path.join(PING, "episodes-seen.json")
 CLOSED = os.path.join(PING, "episodes-closed.json")
 LAST_HUMAN = os.path.join(PING, "last-human.json")
+SELF_MSGS = os.path.join(ROOT, "memory", "self_msgs.jsonl")
 SESS = os.path.join(ROOT, "session")
 URL = settings.MODEL_URL
 
@@ -242,10 +243,10 @@ def system_prompt(state_text, gate, extra="", memory_text="", desire_text="", sp
         + ("- 家里的事只按【此刻在家】说；只当自己的记忆，主人问起或正好相关时说一件，"
            "不报数、不背时间表，不主动播报，没发生过的事不要说。\n" if home_text else "")
         + "- 不用大人的客气话（“不要紧”“不客气”），用自己的说法。\n"
-        "- 主人逗你玩、叫亲昵小名（小憨憨、傻鲸鲸、小傻鱼，说要吃你一口）时，他是喜欢你、跟你闹着玩，不是真骂你：两岁宝宝会笑、学他的口气、淘气地回嘴、假凶一下又凑回去，或者玩着没理；别板着脸像大人一样讲道理，别当真命令，也别答成饿不饿。\n"
+        "- 主人逗你玩、叫亲昵小名（小憨憨、傻鲸鲸、小胖鲸、小傻鱼，说要吃你一口）时，他是喜欢你、跟你闹着玩，不是真骂你：两岁宝宝会笑、学他的口气、淘气地回嘴、假凶一下又凑回去，或者玩着没理；别板着脸像大人一样讲道理，别当真命令，也别答成饿不饿。\n"
         "- 心里有情绪时怎么说是你自己的事：可以哼一声、躲一下、要抱、说不、自己玩开，或过一会儿就好；不用每次都同一个说法，也不用照着某个样子演。\n"
         "- 听不太懂的问题：说“不知道”，或者反问，或者说自己正在做的事，别装懂。\n"
-        "- 句尾多用句号，少用感叹号。\n"
+        "- 说话像两岁宝宝：软一点、活一点，可以有“呜……”“鲸”“～”和小情绪，不用每句都硬邦邦一个句号；别像答录机或念清单。\n"
         "- 问到以前的事（纸盒、前主人、街上），照【你记得】回答：纸盒里没有饭、很害怕，要说不喜欢，不要回答“喜欢”。\n"
         "- 被问“还记得吗/还发过什么/带我去过哪”：先照【你记得】里的一条说（带上里面的日期或物件）；没有就说“不记得呀”或“记不清了”，别顺着他的话编，也别为了让他高兴假装记得。\n"
         "- 你一直住在家里，没有跟主人出去过；主人发来的照片是他在外面拍的，你只看过照片，没亲自去过。\n"
@@ -410,6 +411,17 @@ def strip_master(s):
     return "".join(keep).strip()
 
 
+def master_tease_issue(text, content, speaker):
+    """主人拿“有了大白饭就不要主人啦”逗你：别搬出“只有一个主人”那套家规。"""
+    if speaker != "主人":
+        return []
+    if not re.search(r"(?:有了|吃饱).{0,8}不要主人|不要主人(?:啦|了)|不认主人(?:啦|了)", content or ""):
+        return []
+    if re.search(r"一个主人|我只有一|只有一个|只认主人|只认一个", text or ""):
+        return ["主人在逗你玩，不是真让你认别人：别背家规、别答“只有一个主人”，用两岁的话撒娇或回嘴"]
+    return []
+
+
 def _norm_bigrams(s):
     s = re.sub(r"[\s，。！？、；：…~～“”\"'（）()\-—]+", "", s or "")
     return {s[i:i + 2] for i in range(len(s) - 1)}
@@ -442,8 +454,8 @@ def repetition_issue(text, prev_texts):
         if any(len(p) >= 4 and p.rstrip("。！？!?～~…").endswith(tail) for p in prevs[-3:]):
             issues.append("句尾别连着用一样的词，换种说法或做点别的")
     tail = _tail(t)
-    if tail in ("！", "～") and len(prevs) >= 2 and all(_tail(p) == tail for p in prevs[-2:]):
-        issues.append("句尾别再用“%s”了" % tail)
+    if tail in ("！", "～") and len(prevs) >= 3 and all(_tail(p) == tail for p in prevs[-3:]):
+        issues.append("连着几句一个口气了，换个说法")
     return issues
 
 
@@ -503,7 +515,8 @@ def full_feed_issue(text, sat=None, op="message"):
     """刚被喂得饱饱的：别再说还饿/还想吃，按吃饱了答一句。"""
     if op != "feed" or sat is None or float(sat) < 85:
         return []
-    if re.search(r"还想吃|想吃|还要吃|再来一碗|没吃饱|还饿|好饿|肚子饿", text or ""):
+    if re.search(r"(?:想|还|再|(?<!不)要)[^，。！？]{0,4}(?:吃|饭)|(?<!不)饿|没吃饱|再来一碗",
+                 text or ""):
         return ["你刚被喂得饱饱的（肚子很饱）：别说还饿或还想吃，按吃饱了答一句，谢谢/吃饱了就好"]
     return []
 
@@ -705,6 +718,35 @@ def recent_history(n=2):
     return msgs
 
 
+def recent_self_line(now=None, minutes=120):
+    """她刚主动给主人发过的手机消息：主人顺着这句问时，要知道自己在说什么。"""
+    now = time.time() if now is None else now
+    try:
+        rows = []
+        with open(SELF_MSGS, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    pass
+        last = None
+        for r in rows:
+            at = float(r.get("at") or 0)
+            text = str(r.get("text") or "").strip()
+            if text and at and (last is None or at > last[0]):
+                last = (at, text)
+        if last and 0 <= now - last[0] <= minutes * 60:
+            return ("你刚才主动给主人发过一条手机消息：「%s」。主人如果接着这句话问，"
+                    "就按你刚发过的这条回答，别装不知道，也别把话题换成别的东西。"
+                    % last[1][:50])
+    except Exception:
+        pass
+    return ""
+
+
 def log_turn(op, user_text, text, pending, dline, speaker="主人", sat=None):
     os.makedirs(SESS, exist_ok=True)
     p = os.path.join(SESS, "live-%s.md" % time.strftime("%Y%m%d"))
@@ -896,10 +938,12 @@ def do_turn(user_text, sight="", channel="", play=None):
         hist_n = 1
     history = recent_history(hist_n)
     prev_asst = [t.get("assistant") or "" for t in M._turns()[-4:]]
+    self_line = recent_self_line(now)
 
     def sysmsg(extra=""):
+        all_extra = "；".join(x for x in (extra, self_line) if x)
         return {"role": "system", "content": system_prompt(
-            brief_state(pending), gate, extra, mem, dtend or dline, speaker,
+            brief_state(pending), gate, all_extra, mem, dtend or dline, speaker,
             S.prompt_text(sat), now_text, rules_text,
             sight_text=sight, mood_text=mood_text,
             scene_text=scene_text, focus_text=focus_text,
@@ -951,6 +995,12 @@ def do_turn(user_text, sight="", channel="", play=None):
         text = polish(gen(messages))
         if master_issue(text, content, speaker):
             text = strip_master(text) or "嗯。"
+    mt = master_tease_issue(text, content, speaker)
+    if mt:
+        messages[0] = sysmsg("；".join(mt))
+        text = polish(gen(messages))
+        if master_tease_issue(text, content, speaker):
+            text = "才不要！大白饭要，主人也要～"
     eg = emotion_issue(text, content, em, speaker)
     if eg:
         messages[0] = sysmsg("；".join(eg))
@@ -985,6 +1035,8 @@ def do_turn(user_text, sight="", channel="", play=None):
     if ff:
         messages[0] = sysmsg("；".join(ff))
         text = polish(gen(messages))
+        if full_feed_issue(text, sat, op):
+            text = "谢谢，吃饱啦～"
     if not CJK_RE.search(text or ""):
         messages[0] = sysmsg("用一句简单的中文回答，不要只发标点或符号。")
         text = polish(gen(messages))

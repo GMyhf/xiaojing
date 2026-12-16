@@ -165,6 +165,9 @@ def sem_op(t, family=None, speaker="主人"):
             return "message"
         if FUTURE_RE.search(t) or META_RE.search(t) or HYP_RE.search(t):
             return "message"
+        if re.search(r"有了[^。！？]{0,8}(?:就|才)", t):
+            # “有了大白饭就不要主人啦”是玩笑/条件，不是现在喂饭
+            return "message"
         if re.search(r"(?:才|只)(?:有|在)|(?:白饭|大白饭|米饭|饭饭)[^。！？]{0,3}(?:在|放|剩)|会吃|能吃|喜欢|讨厌|爱吃", t):
             # “大白饭在家里才有”“真会吃”“喜欢大白饭”都不是现在喂
             return "message"

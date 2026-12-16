@@ -37,7 +37,8 @@ PROMISE_MAX_LATE = 6 * 3600
 MAX_SEEN = 3000
 MAX_EPISODES = 6
 SOFT_EMOJI_RE = re.compile(r"[😊🙂😄😁😆🥰❤️💕🤗☺]")
-AFFECTION_NAME_RE = re.compile(r"(?:小|傻|笨|坏|乖)([\u4e00-\u9fff])\1|鲸鲸|宝宝")
+AFFECTION_NAME_RE = re.compile(
+    r"(?:小|傻|笨|坏|乖)([\u4e00-\u9fff])\1|小胖鲸|胖鲸|小胖|小懒鲸|鲸鲸|宝宝")
 RESIDUE_WINDOW = 240.0
 
 PROMISE_RE = re.compile(

@@ -8,6 +8,7 @@
 - 检索：关键词特征 + 时间 + 重要度（有向量时再加语义），按人物过滤，带三态诚实。
 """
 import datetime
+import errno
 import glob
 import hashlib
 import json
@@ -221,6 +222,8 @@ def build_day(day):
                 verb = _clean(re.split(r"便签[：:]", verb)[-1] if "便签" in verb else verb)
             elif op in ("home_act", "home_avoid", "home_quiet"):
                 rec_kind = "act" if who == "主人" else "play"
+            elif op in ("home_wait", "home_greet", "home_rest", "home_ask"):
+                rec_kind = "play"
             elif op in ("home_observe", "home_explore", "home_collect", "home_draw"):
                 rec_kind = "play"
             else:
@@ -354,8 +357,53 @@ def build_turn_photos():
     return out
 
 
+def _lock_path():
+    return os.path.join(DIR, "events.lock")
+
+
+def _locked(timeout=10.0):
+    lock = _lock_path()
+    os.makedirs(DIR, exist_ok=True)
+    start = time.time()
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            return True
+        except OSError as e:
+            if e.errno != errno.EEXIST:
+                return False
+            try:
+                if time.time() - os.path.getmtime(lock) > 10:
+                    os.remove(lock)
+                    continue
+            except OSError:
+                pass
+            if time.time() - start > timeout:
+                return False
+            time.sleep(0.05)
+
+
+def _unlock():
+    try:
+        os.remove(_lock_path())
+    except OSError:
+        pass
+
+
 def ensure_built(now=None):
     """增量构建：补齐还没进事件记忆的账本日和日记。启动/节拍里调用，幂等。"""
+    # 多个服务可能同时进来：跨进程加锁，拿不到就这轮跳过、下一拍再建
+    if not _locked():
+        return 0
+    try:
+        return _ensure_built_locked(now)
+    finally:
+        _unlock()
+
+
+def _ensure_built_locked(now=None):
     now = time.time() if now is None else now
     st = _state()
     days = set(st.get("days") or [])
@@ -425,19 +473,29 @@ def day_summary(day, rows=None):
 
 
 def consolidate(day):
-    """把一天里最值得记的几件整理成一条 day 事件（幂等）。"""
+    """把一天里最值得记的几件整理成一条 day 事件；同一天再巩固会刷新正文，晚些发生的事不漏。"""
     text = day_summary(day)
     if not text:
         return None
     rid = "day-" + day
-    if any(r.get("id") == rid for r in _events()):
+    if not _locked():
+        return rid if any(r.get("id") == rid for r in _events()) else None
+    try:
+        rows = _events()
+        for r in rows:
+            if r.get("id") == rid:
+                if r.get("text") != text:
+                    r["text"] = text
+                    _write_jsonl(EVENTS, rows)
+                return rid
+        rec = {"id": rid, "at": time.mktime(time.strptime(day + " 21:00", "%Y-%m-%d %H:%M")),
+               "day": day, "kind": "day", "who": "小鲸", "op": "day",
+               "text": text, "quote": "", "src": "consolidate", "ref": ""}
+        rec["salience"] = BASE_SAL["day"]
+        _append(EVENTS, rec)
         return rid
-    rec = {"id": rid, "at": time.mktime(time.strptime(day + " 21:00", "%Y-%m-%d %H:%M")),
-           "day": day, "kind": "day", "who": "小鲸", "op": "day",
-           "text": text, "quote": "", "src": "consolidate", "ref": ""}
-    rec["salience"] = BASE_SAL["day"]
-    _append(EVENTS, rec)
-    return rid
+    finally:
+        _unlock()
 
 
 def _hits(now=None):
@@ -543,7 +601,7 @@ def _fmt(r):
     if kind == "partner":
         return "%s来找你说：%s" % (who or "陌生人", text)
     if kind in ("play", "draw"):
-        return text if text.startswith("你") else ("你" + text)
+        return text if text.startswith(("你", "主人", "我")) else ("你" + text)
     if kind == "act":
         return text if text.startswith("主人") else ("主人" + text)
     if kind == "rule":

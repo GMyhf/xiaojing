@@ -358,6 +358,66 @@ class FactBathTest(Base):
         self.assertIn("强行抱去洗澡", "；".join(items))
 
 
+class MemoryLockTest(Base):
+    def test_concurrent_ensure_built_does_not_duplicate(self):
+        import threading
+        day = "2026-12-07"
+        self.ledger(day, [
+            {"channel": "home", "op": "home_play", "who": "小鲸",
+             "verbatim": "绕着水草找了一圈", "at": self.now - 600},
+            {"channel": "home", "op": "home_explore", "who": "小鲸",
+             "verbatim": "翻了一遍又一遍", "at": self.now - 300},
+        ])
+        barrier = threading.Barrier(4)
+        errs = []
+
+        def run():
+            try:
+                barrier.wait(timeout=5)
+                ME.ensure_built(self.now)
+            except Exception as e:
+                errs.append(e)
+
+        ts = [threading.Thread(target=run) for _ in range(4)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        rows = ME._events()
+        ids = [r.get("id") for r in rows]
+        self.assertEqual(errs, [])
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_consolidate_refreshes_when_day_grows(self):
+        day = "2026-12-07"
+        path = os.path.join(ME.LEDGER_ROOT, "events-%s.jsonl" % day)
+        self.ledger(day, [
+            {"channel": "home", "op": "home_play", "who": "小鲸",
+             "verbatim": "把积木一块块叠起来", "at": self.now - 600},
+        ])
+        ME.ensure_built(self.now)
+        rid = ME.consolidate(day)
+        self.assertIn("积木", [r for r in ME._events() if r.get("id") == rid][0]["text"])
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"channel": "home", "op": "home_draw", "who": "小鲸",
+                                "verbatim": "画了一个大圈圈", "at": self.now - 60},
+                               ensure_ascii=False) + "\n")
+        ME.ensure_built(self.now)
+        ME.consolidate(day)
+        days = [r for r in ME._events() if r.get("kind") == "day"]
+        self.assertEqual(len(days), 1)
+        self.assertIn("画了一个大圈圈", days[0]["text"])
+
+    def test_door_wait_events_are_in_memory(self):
+        day = "2026-12-07"
+        self.ledger(day, [
+            {"channel": "home", "op": "home_wait", "who": "小鲸",
+             "verbatim": "游到门口看了看", "at": self.now - 100},
+        ])
+        ME.ensure_built(self.now)
+        self.assertTrue(any(r.get("text") == "游到门口看了看" for r in ME._events()))
+
+
 class PerfTest(Base):
     def test_retrieve_with_3000_events_is_fast(self):
         rows = []

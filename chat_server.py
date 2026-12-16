@@ -13,8 +13,10 @@ import sys
 import threading
 import time
 import urllib.request
+import urllib.parse
 import uuid
 import webbrowser
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import settings
@@ -221,9 +223,9 @@ def history_rows(n=24):
     return rows[-n:]
 
 
-def model_up():
+def model_up(timeout=2):
     try:
-        with urllib.request.urlopen(settings.MODEL_HEALTH_URL, timeout=2) as r:
+        with urllib.request.urlopen(settings.MODEL_HEALTH_URL, timeout=timeout) as r:
             return r.status == 200
     except Exception:
         return False
@@ -292,11 +294,87 @@ def wake_model(checked=False):
     return False
 
 
+def _model_port():
+    try:
+        return urllib.parse.urlsplit(settings.MODEL_BASE).port or 18080
+    except Exception:
+        return 18080
+
+
+def _port_open(port, timeout=0.8):
+    try:
+        s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        s.close()
+        return True
+    except OSError:
+        return False
+
+
+def _listening_pids(port):
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace").stdout
+    except Exception:
+        return []
+    pids = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[0].upper() != "TCP":
+            continue
+        if parts[3].upper() == "LISTENING" and parts[1].rsplit(":", 1)[-1] == str(port):
+            if parts[4].isdigit() and parts[4] not in pids:
+                pids.append(parts[4])
+    return pids
+
+
+def _kill_port(port):
+    killed = []
+    for pid in _listening_pids(port):
+        try:
+            out = subprocess.run(["tasklist", "/FI", "PID eq %s" % pid, "/FO", "CSV", "/NH"],
+                                 capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace").stdout.strip()
+            name = out.split(",")[0].strip('"').lower() if out.startswith('"') else ""
+            if not name.startswith("python"):
+                continue
+            subprocess.run(["taskkill", "/PID", pid, "/F", "/T"], capture_output=True)
+            killed.append(pid)
+        except Exception:
+            pass
+    return killed
+
+
+def _watchdog_decide(now, up, port_busy, off, fail_since, last_spawn, last_kill):
+    """模型看门狗：正常/关着不动；端口被占却不回话时先确认再杀僵死进程，期间不叠加新进程。"""
+    if up:
+        return "ok", 0.0
+    if off:
+        return "off", 0.0
+    if not fail_since:
+        fail_since = now
+    if port_busy:
+        if now - fail_since >= 45 and now - last_kill >= 120:
+            return "kill_spawn", fail_since
+        return "wait", fail_since
+    if now - last_spawn >= 90:
+        return "spawn", fail_since
+    return "wait", fail_since
+
+
 def ensure_model(wait=180):
     if model_up():
         return True
     if model_off():
         log_line("model off, skip ensure")
+        return False
+    if _port_open(_model_port()):
+        # 端口被僵死服务占着：别叠加新模型，交给看门狗确认后杀掉重拉
+        for _ in range(wait):
+            time.sleep(1)
+            if model_up():
+                log_line("model up")
+                return True
+        log_line("model not up after %ss (port busy)" % wait)
         return False
     _spawn_model()
     for _ in range(wait):
@@ -309,17 +387,25 @@ def ensure_model(wait=180):
 
 
 def model_watchdog():
+    fail_since = 0.0
+    last_kill = 0.0
     while True:
         time.sleep(20)
         try:
-            if model_up():
-                continue
-            if model_off():
-                continue
-            if time.time() - _spawn_at[0] < 90:
-                continue
-            log_line("model down, respawn")
-            _spawn_model()
+            up = model_up(timeout=2)
+            off = model_off()
+            port_busy = False if (up or off) else _port_open(_model_port())
+            act, fail_since = _watchdog_decide(
+                time.time(), up, port_busy, off, fail_since, _spawn_at[0], last_kill)
+            if act == "kill_spawn":
+                killed = _kill_port(_model_port())
+                log_line("model hung, killed=%s" % (killed or "none"))
+                last_kill = time.time()
+                time.sleep(1.0)
+                _spawn_model()
+            elif act == "spawn":
+                log_line("model down, respawn")
+                _spawn_model()
         except Exception as e:
             log_line("watchdog error: %s" % e)
 
@@ -1005,7 +1091,8 @@ class Handler(BaseHTTPRequestHandler):
         if action != "note":
             try:
                 ctx = HW.read_context(now)
-                if not ctx.get("asleep"):
+                if (not ctx.get("asleep") and not model_off()
+                        and model_up(timeout=1)):
                     decision = IT.react(action, text, ctx, HW.load_state(now), now)
             except Exception as e:
                 log_line("her react fail: %s" % e)

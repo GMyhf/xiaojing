@@ -452,5 +452,49 @@ class WakeSayTest(unittest.TestCase):
         m.assert_not_called()
 
 
+class ReactRobustTest(unittest.TestCase):
+    def test_react_timeout_does_not_retry_and_uses_pet_priority(self):
+        calls = []
+
+        def boom(*a, **kw):
+            calls.append(kw)
+            raise TimeoutError("slow")
+
+        with mock.patch.object(IT, "_state_block", return_value="x"), \
+             mock.patch.object(IT.brain, "call_model", side_effect=boom):
+            got = IT.react("pet", "", {"belly": 60}, {"place": "水里"}, time.time())
+        self.assertIsNone(got)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].get("timeout"), 8)
+        self.assertEqual(calls[0].get("priority"), 1)
+
+    def test_parse_repairs_dot_and_chinese_key_and_empty_do(self):
+        got = IT._parse('{"do"."come","线":"（蹭蹭玻璃）主人！"}', ("come", "peek"))
+        self.assertEqual(got, {"do": "come", "line": "（蹭蹭玻璃）主人！"})
+        got2 = IT._parse('{"do":"","line":"主人！"}', ("look", "ignore"),
+                         fallback_do="look")
+        self.assertEqual(got2["do"], "look")
+        self.assertIsNone(IT._parse('{"do":"","line":"主人！"}', ("look", "ignore")))
+
+    def test_react_full_retries_and_does_not_ask_for_food(self):
+        calls = []
+
+        def fake(messages, **kw):
+            calls.append(messages[-1]["content"])
+            if len(calls) == 1:
+                return '{"do":"nuzzle","line":"（蹭蹭）再给大白饭～"}'
+            return '{"do":"nuzzle","line":"（蹭蹭）吃饱啦～"}'
+
+        with mock.patch.object(IT, "_state_block", return_value="x"), \
+             mock.patch.object(IT.brain, "call_model", side_effect=fake):
+            got = IT.react("pet", "", {"belly": 90}, {"place": "水里"}, time.time())
+        self.assertEqual(got["line"], "（蹭蹭）吃饱啦～")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("肚子很饱", calls[1])
+
+    def test_clean_say_removes_english_slips(self):
+        self.assertEqual(IT._clean_say("主人！要大white饭～"), "主人！要大白饭～")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1640,8 +1640,55 @@ class SpeakerFixTest(unittest.TestCase):
         self.assertEqual(brain.infer_op("给你盛一碗水"), "message")
         self.assertEqual(brain.polish("好想大饭"), "好想大白饭")
         self.assertTrue(brain.full_feed_issue("想吃大白饭～", 94, "feed"))
+        self.assertTrue(brain.full_feed_issue("哦，要大白饭！", 100, "feed"))
         self.assertEqual(brain.full_feed_issue("吃饱啦。", 94, "feed"), [])
+        self.assertEqual(brain.full_feed_issue("不饿了，谢谢。", 100, "feed"), [])
         self.assertEqual(brain.full_feed_issue("想吃大白饭～", 50, "feed"), [])
+
+    def test_lively_tone_guards_do_not_force_flat_periods(self):
+        import brain
+        p = brain.system_prompt("现在没有压着的事。", "没有额外限制，正常说话。")
+        self.assertNotIn("句尾多用句号", p)
+        self.assertIn("别像答录机", p)
+        self.assertIn("别干巴巴像答录机", brain.ANCHOR)
+        prev2 = ["去海边看浪花！", "回来吃饭啦！"]
+        self.assertEqual(brain.repetition_issue("我也想去玩！", prev2), [])
+        prev3 = prev2 + ["今天真开心！"]
+        self.assertTrue(brain.repetition_issue("我也想去玩！", prev3))
+        self.assertIn("别再反复追问", focus.build("不要老是问同一个问题啦", "主人"))
+        self.assertIn("别再反复追问", focus.build("都答应你明天看了，今天不看", "主人"))
+
+    def test_master_tease_joke_not_mantra(self):
+        import brain
+        self.assertEqual(brain.infer_op("有了大白饭就不要主人啦"), "message")
+        hint = focus.build("有了大白饭就不要主人啦", "主人")
+        self.assertIn("逗你玩", hint)
+        self.assertTrue(brain.master_tease_issue("不行，我只有一个。",
+                                                 "有了大白饭就不要主人啦", "主人"))
+        self.assertEqual(brain.master_tease_issue("才不要！大白饭要，主人也要～",
+                                                  "有了大白饭就不要主人啦", "主人"), [])
+        self.assertEqual(brain.master_tease_issue("主人只有一个。", "今天天气好吗", "主人"), [])
+
+    def test_new_nickname_and_door_question_and_self_context(self):
+        import brain, os, tempfile
+        self.assertIn("亲昵", focus.build("小胖鲸", "主人"))
+        hint = focus.build("在门口看到主人没", "主人")
+        self.assertIn("照实", hint)
+        now = time.time()
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "self.jsonl")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"at": now - 600, "text": "主人，我偷偷藏了发光的贝壳。"},
+                                   ensure_ascii=False) + "\n")
+            old = brain.SELF_MSGS
+            brain.SELF_MSGS = p
+            try:
+                line = brain.recent_self_line(now)
+                self.assertIn("发光的贝壳", line)
+                self.assertIn("别装不知道", line)
+                self.assertEqual(brain.recent_self_line(now + 3 * 3600), "")
+            finally:
+                brain.SELF_MSGS = old
 
 
 if __name__ == "__main__":
