@@ -1,0 +1,9 @@
+{
+  "_说明": "示例配置：没有 NVIDIA 显卡时，用 Ollama 提供 OpenAI 兼容接口。复制到项目根目录的 config.json 使用。",
+  "port": 8791,
+  "model_base": "http://127.0.0.1:11434/v1",
+  "model_name": "qwen3:4b-instruct-2507",
+  "model_autostart": false,
+  "embed_url": "http://127.0.0.1:8793/embed",
+  "vision_eye": false
+}

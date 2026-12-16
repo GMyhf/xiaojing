@@ -48,7 +48,7 @@ def main():
         from transformers import (AutoModelForCausalLM, AutoTokenizer,
                                   BitsAndBytesConfig, TextIteratorStreamer)
     except Exception as e:
-        raise SystemExit("缺少模型服务依赖（%s）。请先：pip install -r requirements-model.txt" % e)
+        raise SystemExit("缺少模型服务依赖（%s）。请先：pip install -r requirements.txt" % e)
 
     if not torch.cuda.is_available():
         raise SystemExit(
