@@ -37,6 +37,7 @@ if TOOLS not in sys.path:
     sys.path.append(TOOLS)
 import ledger_v1 as L  # noqa: E402
 import home_lines as HL  # noqa: E402
+import single_instance  # noqa: E402
 
 TICK_SECONDS = 60
 PLACES = ("水里", "篮子", "门口", "窗边", "被窝", "浴盆")
@@ -965,15 +966,21 @@ def add_fact(text, place=None, doing=None, emotion=None, emotion_i=None,
     text = re.sub(r"\s+", " ", str(text or "")).strip()[:300]
     if not text:
         raise ValueError("empty fact")
-    ttl = int(_float(ttl_min, 0) * 60) or MANUAL_FACT_TTL
+    ttl_min = _float(ttl_min, 0)
+    ttl = int(ttl_min * 60) if 0 < ttl_min < float("inf") else 0
+    ttl = ttl or MANUAL_FACT_TTL
+    place = str(place or "").strip()
+    if place and place not in PLACES:
+        # 写进不认识的地点会让整份状态被判坏、退回默认布置
+        raise ValueError("unknown place: %s（可选：%s）" % (place[:12], "、".join(PLACES)))
     uid = "fact-%d-%s" % (int(now * 1000),
                           hashlib.sha1((text + "|" + str(now)).encode("utf-8")).hexdigest()[:6])
     st = load_state(now)
-    if place and str(place).strip():
-        st["place"] = str(place).strip()[:12]
+    if place:
+        st["place"] = place
     if doing and str(doing).strip():
         st["doing"] = str(doing).strip()[:12]
-    if (place and str(place).strip()) or (doing and str(doing).strip()):
+    if place or (doing and str(doing).strip()):
         st["activity_key"] = "fact"
         st["do_until"] = now + min(ttl, 30 * 60)
     extra = {"fact": "manual", "fact_ttl": ttl}
@@ -2095,12 +2102,8 @@ def main():
         return 0
     lock = None
     try:
-        import msvcrt
-        os.makedirs(os.path.join(ROOT, "session"), exist_ok=True)
-        lockp = os.path.join(ROOT, "session", "home.lock")
-        lock = open(lockp, "a+")
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-    except Exception as e:
+        lock = single_instance.acquire(os.path.join(ROOT, "session", "home.lock"))
+    except OSError as e:
         log("another instance running: %s" % e)
         print("home_world already running")
         return 0

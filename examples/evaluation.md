@@ -2,21 +2,22 @@
 
 本项目的验证分三层：**单元测试**（可重复、沙盒）、**真实运行记录**（初始状态 + 本地 4B 模型）、**手工边界检查**。下面如实列出结果，包括不理想的地方。
 
-## 一、自动化测试（426 项，全部通过）
+## 一、自动化测试（439 项，全部通过）
 
 ```bash
 python -m unittest discover -s tests
-# Ran 426 tests ... OK
+# Ran 439 tests ... OK
 ```
 
 | 文件 | 用例数 | 覆盖 |
 |---|---:|---|
-| `tests/test_home.py` | 170 | 家的世界：默认状态/换地点/夜晚与睡觉/喂洗便签玩耍/一天卡片/从账本重建/一起玩回合 |
-| `tests/test_system.py` | 127 | 情绪与心情/承诺与忽略/记忆与叙事/场景与焦点/语义与事件识别/一致性闸门/家规/成长档/生活节拍/时间感 |
-| `tests/test_intent.py` | 45 | 家里决定（react/consider/wake/play）的解析与兜底 |
+| `tests/test_home.py` | 182 | 家的世界：默认状态/换地点/夜晚与睡觉/喂洗便签玩耍/一天卡片/从账本重建/一起玩回合 |
+| `tests/test_system.py` | 141 | 情绪与心情/承诺与忽略/记忆与叙事/场景与焦点/语义与事件识别/一致性闸门/家规/成长档/生活节拍/时间感 |
+| `tests/test_intent.py` | 49 | 家里决定（react/consider/wake/play）的解析与兜底 |
 | `tests/test_semantics.py` | 20 | 语义角色层：主客、肯定否定、双重否定、条件、问句 |
-| `tests/test_memory_events.py` | 18 | 事件记忆：幂等、首次标记、遗忘可回退、三态检索、身世、性能 |
+| `tests/test_memory_events.py` | 23 | 事件记忆：幂等、首次标记、遗忘可回退、三态检索、身世、性能 |
 | `tests/test_drawing.py` | 11 | 涂鸦生成与落盘 |
+| `tests/test_regressions.py` | 13 | 单实例锁/模型排队/去重截断/身份底线/写事实校验/同源检查 |
 
 代表性用例（名称可直接在测试文件里搜到）：
 
@@ -71,7 +72,7 @@ python -m unittest discover -s tests
 ## 四、怎么自己验证
 
 ```bash
-python -m unittest discover -s tests     # 426 项单元测试
+python -m unittest discover -s tests     # 439 项单元测试
 python run.py                            # 从初始状态真实运行，打开 http://127.0.0.1:8791/
 python run.py --reset                    # 归档当前数据，回到初始状态重新测
 ```

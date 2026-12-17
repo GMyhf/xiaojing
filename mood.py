@@ -59,8 +59,8 @@ def _value(now):
 
 def _apply(now):
     v, seen = _value(now)
-    known = set(seen)
-    for i in range(WINDOW_DAYS + 1):
+    known = dict.fromkeys(seen)   # 当有序集合用：截断时丢最早记的，不能按编号字典序丢
+    for i in range(WINDOW_DAYS, -1, -1):
         day = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
         for e in L.read("events", day):
             eid = e.get("event_id")
@@ -76,8 +76,8 @@ def _apply(now):
                     v += max(-20.0, min(20.0, float(e.get("mood_delta"))))
                 except (TypeError, ValueError):
                     pass
-            known.add(eid)
-    return min(100.0, max(0.0, v)), known
+            known[eid] = None
+    return min(100.0, max(0.0, v)), list(known)
 
 
 def peek(now=None):
@@ -93,15 +93,15 @@ def tick(now=None):
     if not os.path.exists(STATE):
         # 首次启用：从基准开始，把已有事件记为已读，不拿旧账本倒灌心情
         seen = []
-        for i in range(WINDOW_DAYS + 1):
+        for i in range(WINDOW_DAYS, -1, -1):
             day = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
             seen.extend(e.get("event_id") for e in L.read("events", day) if e.get("event_id"))
-        _write(BASE, now, sorted(set(seen)))
+        _write(BASE, now, list(dict.fromkeys(seen)))
         return BASE
     v0, _at, seen0 = _read()
     v, known = _apply(now)
     if abs(v - v0) > 0.009 or len(known) != len(seen0):
-        _write(v, now, sorted(known))
+        _write(v, now, known)
     return v
 
 

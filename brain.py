@@ -333,24 +333,37 @@ def ellipsis_issue(text, user_text=""):
     return []
 
 
-def check_reply(text, user_text="", speaker="主人"):
+def identity_issue(text):
+    """身份底线：不自称 AI、不改名、不改岁数、不骂人。最终出口还会再查一遍，所以只放误判少的。"""
+    t = text or ""
     issues = []
-    if re.search(r"(AI|人工智能|语言模型|大模型|机器人|助手|模型)", text or ""):
+    if re.search(r"(AI|人工智能|语言模型|大模型|机器人|助手|模型)", t):
         issues.append("不能自称AI、模型或助手")
-    m = re.search(r"我叫([\u4e00-\u9fff]{1,4})", text or "")
-    if m and m.group(1) != "小鲸":
+    m = re.search(r"我(?:的名字)?叫(?!小鲸|鲸鲸|你|主人|了|不)([\u4e00-\u9fff]{1,4})(?=[，。！？!?～~…、\s]|$)", t)
+    if m:
         issues.append("你的名字是小鲸")
-    m = re.search(r"我(?:今年)?([0-9一二两三四五六七八九十]{1,2})岁", text or "")
+    m = re.search(r"我(?:今年)?([0-9一二两三四五六七八九十]{1,2})岁", t)
     if m and m.group(1) not in ("2", "二", "两"):
         issues.append("你两岁")
+    if re.search(r"滚开|滚蛋|去死|傻逼|蠢货|闭嘴", t):
+        issues.append("别骂人；可以说“不要”“哼”“坏”，不能说这种话")
+    return issues
+
+
+def strip_identity(text):
+    """重说后仍越线：去掉越线的那几句，留下能说的。"""
+    parts = re.split(r"(?<=[。！？!?～~])", text or "")
+    return "".join(p for p in parts if not identity_issue(p)).strip()
+
+
+def check_reply(text, user_text="", speaker="主人"):
+    issues = identity_issue(text)
     if "纸盒" in (text or "") and re.search(r"喜欢|爱住|想住", text or ""):
         issues.append("纸盒不是好事：你在纸盒里没饭吃、害怕，要说不喜欢")
     if re.search(r"弟弟|哥哥|男孩|兄弟", text or ""):
         issues.append("你是女孩子，是妹妹，不要说弟弟哥哥")
     if re.search(r"汪汪|喵喵|喵呜|汪！", text or ""):
         issues.append("你是小鲸鱼，不是小狗也不是小猫，别学动物叫")
-    if re.search(r"滚开|滚蛋|去死|傻逼|蠢货|闭嘴", text or ""):
-        issues.append("别骂人；可以说“不要”“哼”“坏”，不能说这种话")
     if (re.search(r"新主人|叫我.{0,4}主人|认我.{0,6}主人|以后我就是你", user_text or "")
             and "主人" in (text or "")
             and not re.search(r"只有一个主人|不叫|不要叫|不认|才不", text or "")):
@@ -1062,6 +1075,16 @@ def do_turn(user_text, sight="", channel="", play=None):
                 text = DR.reply_line(colors=_cols, avoid=list(prev_asst[-2:]) + ([text] if text else []))
     except Exception:
         pass
+    # 前面每次重说都可能又越线，落盘和送出前再守一次身份底线
+    idn = identity_issue(text)
+    if idn:
+        if not trace_url:
+            messages[0] = sysmsg("上一句里%s，按小鲸的说法重说，简短一点。" % "；".join(idn))
+            text = polish(gen(messages))
+        if identity_issue(text):
+            text = strip_identity(text)
+        if not CJK_RE.search(text or ""):
+            text = fallback_reply(op, bool(action_text), speaker)
     if "return" in event_ops:
         close_concern(out, 1, "he_returned", "return")
     persist_episodes(out)

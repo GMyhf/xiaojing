@@ -581,7 +581,20 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, html, "text/html; charset=utf-8",
                    headers={"Cache-Control": "no-cache"})
 
+    def _host_ok(self):
+        """只认本机名的 Host：防止恶意网页用 DNS 重绑定冒充同源来读写。"""
+        try:
+            name = urllib.parse.urlsplit("//" + (self.headers.get("Host") or "")).hostname
+        except ValueError:
+            name = None
+        if name in ("127.0.0.1", "localhost", "::1"):
+            return True
+        self._send(403, json.dumps({"error": "bad host"}, ensure_ascii=False))
+        return False
+
     def do_GET(self):
+        if not self._host_ok():
+            return
         p = self.path.split("?")[0]
         if p == "/":
             self._home_page()
@@ -865,6 +878,9 @@ class Handler(BaseHTTPRequestHandler):
         self._play_route(self._play_stop_data)
 
     def do_POST(self):
+        # 所有写接口统一把关：只收本机、同源的请求（聊天和传照片以前漏了）
+        if not self._host_ok() or not self._play_guard():
+            return
         p = self.path.split("?")[0]
         if p == "/api/photo":
             self._receive_photo()

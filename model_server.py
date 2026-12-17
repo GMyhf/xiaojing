@@ -6,13 +6,14 @@
 只提供 /v1/models 与 /v1/chat/completions（含流式）；单卡串行，按优先级排队。
 """
 import glob
-import heapq
 import json
 import os
+import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+
+from priority_gate import PriorityGate
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL_ID = os.environ.get("XIAOJING_MODEL_ID") or "Qwen/Qwen3-4B-Instruct-2507"
@@ -68,23 +69,7 @@ def main():
     print("loaded in %.1fs vram=%.2fGB" % (time.time() - _t0, torch.cuda.memory_allocated() / 1e9), flush=True)
 
     # 单卡串行，但不按先来后到：优先级小的先跑（聊天 0 > 默认 1 > 后台思考/自言自语 2、3）
-    _cond = threading.Condition()
-    _wait = []
-    _seq = [0]
-
-    @contextmanager
-    def _slot(prio):
-        with _cond:
-            _seq[0] += 1
-            heapq.heappush(_wait, (int(prio), _seq[0]))
-            while _wait[0][1] != _seq[0]:
-                _cond.wait()
-        try:
-            yield
-        finally:
-            with _cond:
-                heapq.heappop(_wait)
-                _cond.notify_all()
+    _slot = PriorityGate().slot
 
     app = FastAPI()
 

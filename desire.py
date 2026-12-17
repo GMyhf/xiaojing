@@ -39,7 +39,7 @@ def _write(path, obj):
 def _events(days=WINDOW_DAYS, now=None):
     rows = []
     now = now or time.time()
-    for i in range(days + 1):
+    for i in range(days, -1, -1):
         day = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
         rows.extend(L.read("events", day))
     return rows
@@ -72,7 +72,7 @@ def _compute(now):
             if abs(lv - levels[did]) > 1e-6:
                 levels[did] = lv
                 changed = True
-    seen = set(st.get("seen") or [])
+    seen = dict.fromkeys(st.get("seen") or [])   # 当有序集合用：截断时丢最早记的，不能按编号字典序丢
     for e in _events(now=now):
         eid = e.get("event_id")
         if not eid or eid in seen:
@@ -98,7 +98,7 @@ def _compute(now):
                 dd = 0.0
             levels[str(did_m)] = max(0.0, min(5.0, levels.get(str(did_m), 2.0) + dd))
             changed = True
-        seen.add(eid)
+        seen[eid] = None
         changed = True
     return desires, levels, seen, changed
 
@@ -107,7 +107,7 @@ def tick(now=None):
     now = now or time.time()
     desires, levels, seen, changed = _compute(now)
     if changed:
-        _write(STATE, {"updated": now, "seen": sorted(seen)[-3000:],
+        _write(STATE, {"updated": now, "seen": list(seen)[-3000:],
                        "levels": {k: round(v, 3) for k, v in levels.items()}})
     return desires, levels
 

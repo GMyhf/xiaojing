@@ -26,6 +26,7 @@ DIARY = os.path.join(HERE, "memory", "diary.jsonl")
 LEDGER = os.path.join(HERE, "ledger")
 MODEL = settings.MODEL_URL
 
+import single_instance         # noqa: E402
 import satiety as S            # noqa: E402
 import life as LIFE_M          # noqa: E402
 import mood as MD              # noqa: E402
@@ -900,12 +901,8 @@ def main():
         tick_once(dry=dry, force_send="--send-now" in sys.argv)
         return 0
     try:
-        import msvcrt
-        lockp = os.path.join(SESS, "life.lock")
-        os.makedirs(SESS, exist_ok=True)
-        f = open(lockp, "a+")
-        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-    except Exception as e:
+        lock = single_instance.acquire(os.path.join(SESS, "life.lock"))  # noqa: F841 留着句柄才算占着锁
+    except OSError as e:
         log("another instance running: %s" % e)
         print("life_tick already running")
         return 0
